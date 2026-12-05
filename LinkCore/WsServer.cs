@@ -14,6 +14,9 @@ namespace NOPlannerLink.Core
     /// Minimal RFC 6455 WebSocket server bound to 127.0.0.1 only (no external DLL in the game).
     /// The game thread calls <see cref="Broadcast"/> (never blocks); a sender thread writes to sockets.
     /// Text messages from clients land in <see cref="Incoming"/>; new connections raise <see cref="ClientJoined"/>.
+    /// mod 1.8: a new connection is on hold until it is approved — it gets no game data and its commands are
+    /// dropped. It is approved either with this game run's pass (<see cref="Pass"/>, handed to a planner the player
+    /// allowed before) or by the player accepting an in-game prompt (<see cref="PairRequests"/> → <see cref="Approve"/>).
     /// </summary>
     public sealed class WsServer : IDisposable
     {
@@ -31,13 +34,22 @@ namespace NOPlannerLink.Core
         private readonly ConcurrentQueue<string> outbox = new ConcurrentQueue<string>();
         private readonly AutoResetEvent outboxSignal = new AutoResetEvent(false);
 
-        /// <summary>Text messages received from any client (drained by the game thread).</summary>
+        /// <summary>Text messages received from approved clients (drained by the game thread).</summary>
         public readonly ConcurrentQueue<string> Incoming = new ConcurrentQueue<string>();
-        /// <summary>Set when a client connects; the game thread clears it and sends hello + snapshot.</summary>
+        /// <summary>Set when a client is approved; the game thread clears it and sends hello + snapshot.</summary>
         public volatile bool ClientJoined;
+        /// <summary>Connections asking to be allowed (client id, origin): the game thread shows the in-game prompt.</summary>
+        public readonly ConcurrentQueue<(int id, string? origin)> PairRequests = new ConcurrentQueue<(int, string?)>();
+        /// <summary>
+        /// Secret for this game run, given to a planner the player allowed so it can reconnect without asking again.
+        /// Only in memory (never logged or saved): a game restart means asking once more.
+        /// </summary>
+        public readonly string Pass = NewPass();
+        private int nextId;
 
         public int Port => port;
-        public int ClientCount { get { lock (clients) return clients.Count; } }
+        /// <summary>Approved clients (the ones that receive game data).</summary>
+        public int ClientCount { get { lock (clients) { var n = 0; foreach (var c in clients) if (c.Approved) n++; return n; } } }
 
         public WsServer(int port, Func<string?, bool> originAllowed, Action<string> log)
         {
@@ -116,10 +128,10 @@ namespace NOPlannerLink.Core
                     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
                     "Sec-WebSocket-Accept: " + accept + "\r\n\r\n");
 
-                c = new Client(tcp, stream);
+                c = new Client(tcp, stream, Interlocked.Increment(ref nextId), origin);
                 lock (clients) clients.Add(c);
-                ClientJoined = true;
-                log("Planner connected (" + (origin ?? "no origin") + ")");
+                log("Planner connected (" + (origin ?? "no origin") + "), waiting for approval");
+                c.Send(0x1, Encoding.UTF8.GetBytes(AuthMessage("required", null)));
                 ReadLoop(c);
             }
             catch (Exception) { /* client went away */ }
@@ -169,14 +181,104 @@ namespace NOPlannerLink.Core
                         if (message.Length > 65536) return;
                         if (fin)
                         {
-                            if (Incoming.Count < 64) Incoming.Enqueue(Encoding.UTF8.GetString(message.ToArray()));
+                            var text = Encoding.UTF8.GetString(message.ToArray());
                             message.SetLength(0);
+                            if (c.Approved) { if (Incoming.Count < 64) Incoming.Enqueue(text); }
+                            else if (!OnUnapproved(c, text)) return;
                         }
                         break;
                     default:
                         return; // binary or unknown: not part of the protocol
                 }
             }
+        }
+
+        /// <summary>
+        /// A message from a connection that isn't approved yet: only "auth" (with the pass) and "pair" (ask the
+        /// player) are understood; anything else is ignored. Returns false to drop the connection.
+        /// </summary>
+        private bool OnUnapproved(Client c, string text)
+        {
+            string? type;
+            try { type = JsonFields.GetString(text, "type"); } catch { return false; }
+            if (type == "auth")
+            {
+                var given = JsonFields.GetString(text, "token");
+                if (given != null && SameSecret(given, Pass)) { Approve(c); return true; }
+                c.Send(0x1, Encoding.UTF8.GetBytes(AuthMessage("required", null))); // stale pass (game restarted): ask instead
+                return true;
+            }
+            if (type == "pair" && !c.PairRequested)
+            {
+                c.PairRequested = true;
+                PairRequests.Enqueue((c.Id, c.Origin));
+                c.Send(0x1, Encoding.UTF8.GetBytes(AuthMessage("waiting", null)));
+            }
+            return true;
+        }
+
+        /// <summary>The player allowed connection <paramref name="id"/>: it gets the pass and, from now on, game data.</summary>
+        public bool Approve(int id)
+        {
+            var c = Find(id);
+            if (c == null) return false;
+            Approve(c);
+            return true;
+        }
+
+        private void Approve(Client c)
+        {
+            // "ok" goes out before any game data (Approved is set after it, so the send loop can't get ahead).
+            try { c.Send(0x1, Encoding.UTF8.GetBytes(AuthMessage("ok", Pass))); } catch { Drop(c); return; }
+            c.Approved = true;
+            ClientJoined = true;
+            log("Planner allowed (" + (c.Origin ?? "no origin") + ")");
+        }
+
+        /// <summary>The player declined (or didn't answer): tell the connection and close it.</summary>
+        public void Deny(int id)
+        {
+            var c = Find(id);
+            if (c == null) return;
+            try { c.Send(0x1, Encoding.UTF8.GetBytes(AuthMessage("denied", null))); } catch { }
+            log("Planner connection declined (" + (c.Origin ?? "no origin") + ")");
+            Drop(c);
+        }
+
+        /// <summary>Whether connection <paramref name="id"/> is still open and waiting.</summary>
+        public bool IsWaiting(int id) { var c = Find(id); return c != null && !c.Approved; }
+
+        private Client? Find(int id)
+        {
+            lock (clients) foreach (var c in clients) if (c.Id == id) return c;
+            return null;
+        }
+
+        private static string AuthMessage(string state, string? token)
+        {
+            var w = new JsonWriter();
+            w.BeginObject().Prop("type", "auth").Prop("state", state);
+            if (token != null) w.Prop("token", token);
+            w.EndObject();
+            return w.ToString();
+        }
+
+        private static string NewPass()
+        {
+            var b = new byte[16];
+            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(b);
+            var sb = new StringBuilder(32);
+            foreach (var x in b) sb.Append(x.ToString("x2", System.Globalization.CultureInfo.InvariantCulture));
+            return sb.ToString();
+        }
+
+        /// <summary>Constant-time comparison (doesn't leak how much of the pass matched).</summary>
+        private static bool SameSecret(string a, string b)
+        {
+            if (a.Length != b.Length) return false;
+            var diff = 0;
+            for (int i = 0; i < a.Length; i++) diff |= a[i] ^ b[i];
+            return diff == 0;
         }
 
         private void SendLoop()
@@ -191,6 +293,7 @@ namespace NOPlannerLink.Core
                     lock (clients) snapshot = clients.ToArray();
                     foreach (var c in snapshot)
                     {
+                        if (!c.Approved) continue; // on hold: no game data before the player allows it
                         try { c.Send(0x1, bytes); }
                         catch { Drop(c); }
                     }
@@ -287,8 +390,12 @@ namespace NOPlannerLink.Core
         {
             public readonly TcpClient Tcp;
             public readonly NetworkStream Stream;
+            public readonly int Id;
+            public readonly string? Origin;
+            public volatile bool Approved;
+            public bool PairRequested;
             private readonly object writeLock = new object();
-            public Client(TcpClient tcp, NetworkStream stream) { Tcp = tcp; Stream = stream; }
+            public Client(TcpClient tcp, NetworkStream stream, int id, string? origin) { Tcp = tcp; Stream = stream; Id = id; Origin = origin; }
             public void Send(int opcode, byte[] payload)
             {
                 var f = Frame(opcode, payload);

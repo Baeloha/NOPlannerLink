@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <Reference Include="$(GameDir)/BepInEx/core/BepInEx.dll" Private="false" />
+    <Reference Include="$(GameDir)/BepInEx/core/0Harmony.dll" Private="false" />
     <Reference Include="$(Managed)/Assembly-CSharp.dll" Private="false" />
     <Reference Include="$(Managed)/Mirage.dll" Private="false" />
     <Reference Include="$(Managed)/Mirage.SocketLayer.dll" Private="false" />
@@ -36,9 +37,13 @@
     <Reference Include="$(Managed)/UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="$(Managed)/UnityEngine.PhysicsModule.dll" Private="false" />
     <Reference Include="$(Managed)/UnityEngine.UI.dll" Private="false" />
+    <Reference Include="$(Managed)/UnityEngine.IMGUIModule.dll" Private="false" />
+    <Reference Include="$(Managed)/UnityEngine.AudioModule.dll" Private="false" />
+    <Reference Include="$(Managed)/UnityEngine.InputLegacyModule.dll" Private="false" />
     <Reference Include="$(Managed)/UnityEngine.UIModule.dll" Private="false" />
     <Reference Include="$(Managed)/UnityEngine.TextRenderingModule.dll" Private="false" />
     <Reference Include="$(Managed)/Unity.TextMeshPro.dll" Private="false" />
+    <Reference Include="$(Managed)/Rewired_Core.dll" Private="false" />
     <Reference Include="$(Managed)/com.rlabrecque.steamworks.net.dll" Private="false" Condition="Exists('$(Managed)/com.rlabrecque.steamworks.net.dll')" />
     <Reference Include="$(Managed)/UniTask.dll" Private="false" Condition="Exists('$(Managed)/UniTask.dll')" />
   </ItemGroup>

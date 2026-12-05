@@ -11,6 +11,10 @@ namespace NOPlannerLink.Core
         /// <summary>Points as x0,z0,x1,z1,… in world metres (same coordinates as mission files).</summary>
         public float[] Pts = new float[0];
         public float R = 1, G = 1, B = 1;
+        /// <summary>Opacity (teammates' drawings and reached waypoints are fainter).</summary>
+        public float A = 1;
+        /// <summary>Dashed: dash (and gap) length in world metres; 0 = solid.</summary>
+        public float Dash;
         public bool Closed;
         public bool Arrow;
         /// <summary>Draw a dot at every point (route waypoints).</summary>
@@ -27,6 +31,11 @@ namespace NOPlannerLink.Core
         public string Text = "";
         public float X, Z;
         public float R = 1, G = 1, B = 1;
+        public float A = 1;
+        /// <summary>Text size (map pixels).</summary>
+        public float Size = 13;
+        /// <summary>Shift up on screen (px), e.g. a BRA label above its arrowhead.</summary>
+        public float DyPx;
     }
 
     public sealed class OverlaySet
@@ -107,6 +116,13 @@ namespace NOPlannerLink.Core
         {
             r = g = b = 1;
             if (!(d.TryGetValue("color", out var c) && c is string s)) return;
+            ParseColor(s, out r, out g, out b);
+        }
+
+        /// <summary>"#rrggbb" / "#rgb" → 0..1 (white when malformed).</summary>
+        public static void ParseColor(string s, out float r, out float g, out float b)
+        {
+            r = g = b = 1;
             s = s.TrimStart('#');
             if (s.Length == 3) s = new string(new[] { s[0], s[0], s[1], s[1], s[2], s[2] });
             if (s.Length != 6 || !int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var v)) return;

@@ -13,9 +13,26 @@ A BepInEx 5 mod for **Nuclear Option** that streams the running game to the **NO
 - your planner routes, notes, lines, circles and ovals can be shown **on your in-game map** (Live tab → "Show on my in-game map"; only you see them);
 - the targets you lock in your aircraft are marked with a yellow reticle (primary target pulses);
 - when a target is **destroyed** it disappears from the planner map and from route exposure checks;
-- it works in 2D and 3D.
+- it works in 2D and 3D;
+- **drawing on the in-game map (1.7):** open the full map and press **H** (or click **TOOLS**, next to the map's own buttons) for a rail of tools in the game's button style (the **SHARED** tickbox decides whether new drawings are shared with your side or private):
+  1 bearing/range (BRA, with the contact's altitude; press 1 twice to measure from your aircraft), 2 range circle
+  (drag, or 5/10/20 presets), 3 note, 4 pen, 5 waypoint, 6 eraser, 7 recolour, 8 line/arrow; Z / Y undo / redo; your own
+  colours. A note, circle or BRA end placed on a unit follows it, using only what your side knows ("lost" when the track
+  is lost). Everything you draw in game shows up in the planner's Draw tab, and what you draw in the planner (or your
+  co-pilot draws) shows in game — one shared set, kept per mission even across a restart;
+- **navigation (1.7):** your planner flight (Routes tab → "Fly in game") is your in-game route: a line from your jet to
+  the next waypoint, which ticks off as you reach it (2.5 km) or fly past it; Skip / Restart; waypoints you add with the
+  Waypoint tool go into that flight in the planner;
+- **3D view (1.7):** the next two waypoints (`WP2 4.2nm 045°`), BRA labels, notes on their contact, and range circles as rings;
+- **sharing (1.7):** your drawings are shared with teammates on your side who run the mod (a drawing can be made private);
+  theirs show fainter and read-only in game and in your planner. Needs the **host** to run NOPlannerLink;
+- **logistics (1.6):** buy an AI cargo-helicopter flight (UH-90 Ibis / VL-49 Tarantula) from the planner's Logistics tab, paid
+  with faction funds: it waits for a free AI slot, flies the cargo to the drop points you clicked, and returns. Host setting;
+- **co-pilot (1.5):** a friend on another PC or a tablet joins your planner with a code, sees your aircraft (speed, altitude,
+  fuel, weapons, flares, damage) and your picture, and sends you targets (one, or a named basket of several), requests to drop a target, routes and calls that **pop up in your game** —
+  accept with **Right Ctrl+Y**, decline with **Right Ctrl+N**.
 
-The mod only reads the game, with two exceptions you trigger yourself: selecting targets for your own aircraft from the planner (Detected mode only, the same targets you could click on the in-game map), and drawing your own plan on your own in-game map (other players don't see it). It opens a WebSocket on `127.0.0.1:8787` (your
+The mod only reads the game, with three exceptions you trigger yourself: selecting targets for your own aircraft from the planner (Detected mode only, the same targets you could click on the in-game map), drawing your own plan on your own in-game map (other players don't see it), and showing your co-pilot's tasks on your screen (a target is only locked when you press the accept key). It opens a WebSocket on `127.0.0.1:8787` (your
 own PC only), and the planner in your browser connects to it.
 
 ## Install
@@ -32,20 +49,25 @@ Every player who wants the live map installs the mod on their own PC.
 
 1. Start Nuclear Option. `BepInEx/LogOutput.log` should contain `NOPlannerLink listening on ws://localhost:8787`.
 2. Open https://nuclear-planner.vercel.app in Chrome or Edge **on the same PC** (a second monitor works well), and load your mission.
-3. Open the **Live** tab and click **Connect to game**. From then on, the planner reconnects by itself.
+3. Choose **Pilot**, then **Plan first** (load the mission file) or **Just fly** (the mission is taken from the game). The planner connects to the game by itself.
+   **The first time each game run, your game asks "NO PLANNER · CONNECT — a planner wants to connect".** Press **Right Ctrl+Y** to allow it (Right Ctrl+N denies). Nothing is sent to the planner, and nothing it sends is used, until you allow it. The allowed planner gets a pass that works until you quit the game, so reloading the page doesn't ask again. Only allow it if you just opened the planner yourself.
+4. Flying with a co-pilot: give them the code at the top of your planner. Keep the planner open (minimised is fine) — it links your game to them.
+   Their tasks appear at the top of your game screen: **Right Ctrl+Y** accept / wilco, **Right Ctrl+N** decline. A target you accept is locked in your aircraft. In multiplayer, targets you pick in the planner yourself come up the same way and lock only when you accept them.
 
-## Intel: "Detected" vs "Everything"
+## What the planner gets: only what your side knows
 
-| Mode | What you see |
-|---|---|
-| **Detected** (default; "My side" before 1.1) | Your faction's units, neutral units, and enemies your faction has detected, at their last known position. This is the same information as the in-game map. |
-| **Everything** | Every unit in the game. |
+The mod sends the planner the same picture as your **in-game map**, nothing more. This applies in single-player and multiplayer, as host or client, whatever the host runs.
 
-"Everything" is **host-gated**, so the mod can't be used as a wallhack:
+- **Your side and neutral units**: live.
+- **Enemies your side tracks** (the faction's tracking database): where the in-game map shows them (live while observed, else their last known position). Their heading only while observed, like the map icon, and never their speed.
+- **Enemies your side doesn't track**: only what the in-game map flags. A radar painting you is a position at the end of the radar line. A missile coming at you is a missile-warning mark. Neither has a type, speed, altitude or real id.
+- **Events**: a launch names the launcher and its target only if your side can see them. A unit is reported destroyed only if it was on your map.
+- **Mission from the game** (Just fly): in multiplayer, the mission comes **without enemy units**, other sides' objectives or hidden objectives. Your side, neutral units, airbases and the map are kept. Single-player gets the whole file.
+- **Targets from the planner**: in multiplayer the planner can't lock anything on its own. A target you pick there shows up on your game screen, and only **you** lock it with the accept key (Right Ctrl+Y). Removing targets works directly. In single-player, planner targets lock directly.
 
-- In **single-player** it's always available.
-- As the **host**, set `Intel → AllowEverything = true` in the config (press F1 with BepInEx.ConfigurationManager, or edit `BepInEx/config/NOPlannerLink.cfg`). Players in your game who run the mod may then select it.
-- As a **client**, it's available only when the host runs NOPlannerLink with `AllowEverything = true`. The host's mod tells modded clients this over a small network message. Unmodded players are never sent anything.
+Up to 1.7 there was an "Everything" view that the host could allow. **1.8 removes it.** A 1.8 host tells older modded clients that it isn't allowed.
+
+Only the same PC can connect (the mod listens on `127.0.0.1`), web pages other than the planner are refused, and from 1.8 every new connection must be allowed in game (see Use, step 3), so another program on your PC can't read the link or send it targets without you knowing.
 
 ## Config (`BepInEx/config/NOPlannerLink.cfg`)
 
@@ -54,14 +76,27 @@ Every player who wants the live map installs the mod on their own PC.
 | General.Enabled | true | Run the link server |
 | General.Port | 8787 | Local WebSocket port |
 | General.UpdateRateHz | 4 | Position updates per second |
-| Intel.Default | Side | Starting intel mode (Side / All) |
-| Intel.AllowEverything | false | Host setting, see above |
 | Map.ShowPlannerDrawings | true | Show the routes / drawings you send from the planner on your in-game map |
+| Logistics.Enabled | false | **Host** setting: allow logistics requests in your game (single-player always allows them) |
+| Logistics.CooldownMinutesPerDrop | 6 | Per player: minutes before the next request, per drop point |
+| Logistics.MaxQueuedPerPlayer | 2 | Requests a player may have waiting for a free AI slot |
+| Tools.RailKey / UndoKey / RedoKey | H / Z / Y | Drawing tools on the full map (1.7) |
+| Tools.NumberKeys | true | Keys 1–8 pick a tool while the full map is open |
+| Tools.CustomColors | | Your own drawing colours (#rrggbb, up to 6) |
+| Map.ShowOnMinimap | true | Show your drawings and route on the cockpit minimap too |
+| Map.DistanceUnits | Game | Distances on drawings: Game / Nautical / Metric |
+| HUD.ShowLabels / ShowRings | true | Waypoints, BRA and notes / range rings in the 3D view |
+| Sharing.ShowTeam | true | Show teammates' shared drawings |
+| Co-pilot.ShowTasksInGame | true | Show your co-pilot's targets / routes / calls on screen |
+| Co-pilot.AcceptKey | RightControl + Y | Accept / wilco the task on screen (a joystick button works too, e.g. `JoystickButton5`) |
+| Co-pilot.DeclineKey | RightControl + N | Decline / unable |
+| Co-pilot.PromptSeconds | 60 | How long a task waits for an answer (0 = until answered); then it goes back to the planner tab |
+| Co-pilot.PromptVolume | 0.6 | New-task tone volume (0 = silent) |
 | Security.AllowedOrigins | planner + localhost | Web pages allowed to connect. Other websites can't read your game state. |
 
 ## Protocol
 
-JSON over WebSocket: `hello`, `snapshot`, `delta`, `event` and `mission` messages; the planner sends `setIntel`, `resync`, `target`, `getMission` and `overlay`.
+JSON over WebSocket: `hello`, `snapshot`, `delta`, `event`, `mission`, `ownship`, `taskReply`, `logistics`, `drawings`, `drawingsPatch`, `teamDrawings`, `nav` and `routeEdit` messages; the planner sends `setIntel`, `resync`, `target`, `getMission`, `overlay`, `task`, `taskCancel`, `logistics`, `drawingsPatch`, `getDrawings`, `drawingsShow` and `nav`.
 The full spec is in the planner repository, `docs/live-protocol.md`.
 
 ## Build from source
@@ -73,10 +108,11 @@ GAME_DIR="/path/to/Nuclear Option" ./build.sh      # → dist/NOPlannerLink.dll 
 ```
 
 - `LinkCore/` holds the protocol, JSON writer and WebSocket server. It has no Unity dependencies and is compiled into the plugin as source.
-- `NOPlannerLink/` is the BepInEx plugin: `Plugin.cs` (config, update loop), `GameWorld.cs` (reads `UnitRegistry` and the faction tracking database), `MapOverlay.cs` (draws the planner's plan on the in-game map), `HostGate.cs` (host permission for "Everything").
+- `NOPlannerLink/` is the BepInEx plugin: `Plugin.cs` (config, update loop), `GameWorld.cs` (reads `UnitRegistry` and the faction tracking database), `MapOverlay.cs` (draws the planner's plan on the in-game map), `HostGate.cs` (host permission for "Everything"), `Ownship.cs` (your aircraft for the co-pilot), `TaskOverlay.cs` (the on-screen co-pilot task prompt), `Logistics.cs` (host-side logistics flights: Harmony patches on FactionHQ.DeployAIAircraft / RegisterFactionUnit / RemoveFactionUnit and AIHeloTransportState).
 - `LinkCore.Tests/` contains unit tests and a real WebSocket end-to-end test (`dotnet test LinkCore.Tests`).
 - `LinkHarness/` is a fake game for testing the planner without Nuclear Option:
-  `dotnet run --project LinkHarness -- path/to/mission.json --faction Boscali [--allow-all]`
+  `dotnet run --project LinkHarness -- path/to/mission.json --faction Boscali [--allow-all] [--answer accept|decline|none]`
+  (co-pilot tasks are answered automatically after 3 s, or type `y` / `n` + Enter).
 
 ## AI assistance
 

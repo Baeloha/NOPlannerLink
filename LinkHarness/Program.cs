@@ -2,32 +2,58 @@ using System.Text.Json;
 using NOPlannerLink.Core;
 
 // Fake Nuclear Option session for testing the planner without the game.
-//   dotnet run -- [mission.json] [--faction Boscali] [--allow-all] [--port 8787]
+//   dotnet run -- [mission.json] [--faction Boscali] [--single] [--port 8787] [--answer accept|decline|none]
+// Default role is "host" (multiplayer: the mission is sent without enemies and planner targets go through the
+// in-game prompt); --single plays single-player (full mission, targets lock directly).
+// Co-pilot tasks (mod 1.5) are answered automatically 3 s after they appear (default: accept), as if the
+// pilot pressed the in-game keys; type y / n + Enter in the console to answer the current one yourself.
+// mod 1.8: a new planner connection must be allowed in game first; the same answer rule applies to that prompt.
 // With a mission file, enemy units use the mission's real UniqueNames, so the planner can
 // match them; one enemy is destroyed 20 s after the first planner connects.
 var argv = args.ToList();
 string? Opt(string name) { var i = argv.IndexOf(name); return i >= 0 && i + 1 < argv.Count ? argv[i + 1] : null; }
 var port = int.Parse(Opt("--port") ?? "8787");
 var faction = Opt("--faction") ?? "Boscali";
-var allowAll = argv.Contains("--allow-all");
+var single = argv.Contains("--single");
 var missionPath = argv.FirstOrDefault(a => a.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
 
-var world = new FakeWorld(faction, allowAll, missionPath);
+var world = new FakeWorld(faction, single, missionPath);
 using var server = new WsServer(port, new OriginPolicy("*").Allowed, Console.WriteLine);
 server.Start();
-var link = new LinkService(server, IntelMode.Side, 4, "1.4.0-harness");
-Console.WriteLine($"Fake game on ws://localhost:{port} · faction {faction} · allowAll={allowAll} · {world.Describe()}");
+var answer = Opt("--answer") ?? "accept";
+var link = new LinkService(server, 4, "1.8.0-harness") { Draw = world.Draw };
+world.Draw.Mine.Changed += () => Console.WriteLine($"[harness] my drawings: {string.Join(", ", world.Draw.Mine.Live.Select(d => $"{d.Kind}:{d.Id}({d.Origin} r{d.Rev}{(d.Text != "" ? " " + d.Text : "")})"))}");
+world.Draw.NavChanged += () => Console.WriteLine($"[harness] nav route: {world.Draw.Nav.Route?.Name ?? "none"} ({world.Draw.Nav.Route?.Wps.Count ?? 0} wps)");
+link.SetTaskKeys("RCtrl+Y", "RCtrl+N");
+link.PairArrived += p => Console.WriteLine($"[harness] in-game: a planner wants to connect ({p.Origin ?? "no origin"})");
+link.TaskArrived += t => Console.WriteLine($"[harness] in-game task from {t.From}: {t.Title} {t.Text} (unit {t.UnitId ?? "-"})");
+Console.WriteLine($"Fake game on ws://localhost:{port} · faction {faction} · {(single ? "single-player" : "multiplayer host")} · {world.Describe()} · tasks: {answer}");
 var clock = System.Diagnostics.Stopwatch.StartNew();
+var keys = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+new Thread(() => { string? l; while ((l = Console.ReadLine()) != null) { if (l.Trim() == "y") keys.Enqueue(true); else if (l.Trim() == "n") keys.Enqueue(false); } }) { IsBackground = true }.Start();
+string? lastFlash = null;
 while (true)
 {
-    link.Tick(clock.Elapsed.TotalSeconds, world);
+    var now = clock.Elapsed.TotalSeconds;
+    link.Tick(now, world);
+    var cur = link.Tasks.Current;
+    var pair = link.Pairing;
+    if (pair != null)
+    {
+        // mod 1.8: "a planner wants to connect" — answered like a task (y / n, or automatically after 3 s).
+        if (keys.TryDequeue(out var pk)) link.AnswerPairing(pk, now);
+        else if (answer != "none" && now - pair.ShownAt > 3) link.AnswerPairing(answer == "accept", now);
+    }
+    else if (keys.TryDequeue(out var k)) link.AnswerTask(k, now, world);
+    else if (cur != null && answer != "none" && now - cur.ShownAt > 3) link.AnswerTask(answer == "accept", now, world);
+    if (link.Tasks.Flash != lastFlash) { lastFlash = link.Tasks.Flash; if (lastFlash != null) Console.WriteLine($"[harness] in-game: {lastFlash}"); }
     Thread.Sleep(20);
 }
 
 sealed class FakeWorld : IWorldSource
 {
     private readonly string faction;
-    private readonly bool allowAll;
+    private readonly bool single;
     private readonly List<(string id, string type, string faction, double x, double y, double z, string kind)> statics = new();
     private readonly HashSet<string> destroyed = new();
     private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
@@ -51,9 +77,8 @@ sealed class FakeWorld : IWorldSource
         return null;
     }
 
-    public string? SelectTarget(string op, string? id, IntelMode effective)
+    public string? SelectTarget(string op, string? id)
     {
-        if (effective != IntelMode.Side) return "target selection only works in Detected mode";
         targets ??= new List<string>();
         if (op == "clear") { targets.Clear(); return null; }
         if (id == null) return "unit not found";
@@ -68,10 +93,10 @@ sealed class FakeWorld : IWorldSource
         return null;
     }
 
-    public FakeWorld(string faction, bool allowAll, string? missionPath)
+    public FakeWorld(string faction, bool single, string? missionPath)
     {
         this.faction = faction;
-        this.allowAll = allowAll;
+        this.single = single;
         if (missionPath != null)
         {
             missionText = File.ReadAllText(missionPath);
@@ -108,21 +133,105 @@ sealed class FakeWorld : IWorldSource
         cx = target.x; cz = target.z;
     }
 
+    /// <summary>My aircraft: fuel burns down, a flare every 10 s, a missile at 25 s, damage to the left wing after 30 s.</summary>
+    public OwnshipState? Ownship()
+    {
+        var t = clock.Elapsed.TotalSeconds;
+        var o = new OwnshipState
+        {
+            Type = "Multirole1", Name = "KR-67 Ifrit", Tas = 150, Ias = 150 * Math.Sqrt(1.006 / 1.225), Alt = 2000, Agl = 1850, Heading = ((t * 150 / 12000 * 180 / Math.PI) + 90) % 360,
+            Vs = 0, G = 1.4, Throttle = 0.72, FuelKg = Math.Max(0, 3200 - t * 1.1), Gear = "up", Radar = true,
+        };
+        o.FuelFrac = o.FuelKg / 4000;
+        o.FuelBurn = 1.1;
+        var dmg = t > 30 ? Math.Min(0.7, (t - 30) / 60) : 0;
+        o.Engines.Add(("Engine", true, 0.72));
+        o.Weapons.Add(("30mm cannon", 240, 240, false, false));
+        o.Weapons.Add(("AAM-36 Scythe", t > 25 ? 3 : 4, 4, true, false));
+        o.Weapons.Add(("AGM-48 Talon", 2, 2, false, false));
+        o.Cms.Add(("Flares", Math.Max(0, 60 - (int)(t / 10) * 4), 60, true));
+        o.Cms.Add(("Jammer", 100, 100, false));
+        // KR-67 (Multirole1) part names as in the game; the left wing and engine take damage over time
+        var names = new[] { "nose", "cockpit", "fuselage_F", "fuselage_R", "tail", "nozzle_R", "nozzle_L", "engine_R", "engine_L", "wing1_R", "wing1_L",
+            "wingtip_R", "wingtip_L", "flap_R", "flap_L", "elevator_R", "elevator_L", "aileron_R", "aileron_L", "wingRoot_R", "wingRoot_L", "tail_R", "tail_L", "Multirole1" };
+        for (var i = 0; i < names.Length; i++)
+        {
+            var n = names[i];
+            var hp = n == "wing1_L" || n == "aileron_L" ? 1 - dmg * 1.3 : n == "engine_L" || n == "nozzle_L" ? 1 - dmg * 0.8 : n == "flap_L" ? 1 - dmg / 2 : 1.0;
+            o.Parts.Add((i.ToString(), n, Math.Max(0, hp), n == "wingtip_L" && t > 90));
+        }
+        return o;
+    }
+
+    // ---- logistics (mod 1.6): fake faction funds, a free AI slot 10 s after each request, a helicopter that flies
+    // from 15 km south-west of the first point through the points (delivering within 150 m) and away again.
+    private double funds = 1000;
+    private LocalLogistics? logistics;
+    public ILogisticsLink? Logistics => logistics ??= new LocalLogistics(new FakeEconomy(this), () => new LogiPlayer("you", "You", faction), () => (true, null));
+    private readonly Dictionary<string, (double x, double z, double startT)> flights = new();
+
+    private sealed class FakeEconomy : ILogiEconomy
+    {
+        private readonly FakeWorld w;
+        public FakeEconomy(FakeWorld w) { this.w = w; }
+        public string? Quote(string aircraft, IReadOnlyList<string> mounts, out double price, out int items, out string cargoName)
+        {
+            price = 0; items = 0; cargoName = string.Join(" + ", mounts);
+            double frame = aircraft == "UtilityHelo1" ? 29.5 : aircraft == "QuadVTOL1" ? 118 : -1;
+            if (frame < 0) return "only the UH-90 Ibis and VL-49 Tarantula can fly logistics";
+            price = frame;
+            foreach (var mount in mounts)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(mount, @"x(\d+)");
+                var n = m.Success && !mount.StartsWith("Troops") ? int.Parse(m.Groups[1].Value) : 1;
+                items += 1; // one drop point per loaded bay, like the game mod
+                price += (mount.Contains("Container") ? 2.0 : mount.Contains("Pallet") ? 0.3 : 1.0) * n;
+            }
+            return null;
+        }
+        public double Funds(string faction) => w.funds;
+        public bool Charge(string faction, double amount) { if (w.funds < amount) return false; w.funds -= amount; Console.WriteLine($"[harness] logistics charged ${amount}M, faction funds ${w.funds}M"); return true; }
+        public void Refund(string faction, double amount) { w.funds += amount; Console.WriteLine($"[harness] logistics refunded ${amount}M"); }
+    }
+
+    private void SimLogistics(double t, List<EntityState> into)
+    {
+        var book = (logistics ?? (LocalLogistics)Logistics!).Book;
+        foreach (var r in book.Requests.ToArray())
+        {
+            if (r.State == LogiState.Queued && t - r.Created > 10)
+            {
+                var p0 = r.Points[0];
+                flights[r.Id] = (p0.x - 10600, p0.z - 10600, t);
+                book.Spawned(r, "p:9" + r.Seq, t);
+                Console.WriteLine($"[harness] logistics {r.Id}: AI slot free, {r.Aircraft} spawned");
+            }
+            if (!flights.TryGetValue(r.Id, out var f) || !LogiState.Active(r.State)) continue;
+            var next = r.NextPoint;
+            (double x, double z) target = next >= 0 ? r.Points[next] : (r.Points[^1].x + 12000, r.Points[^1].z);
+            var dx = target.x - f.x; var dz = target.z - f.z; var d = Math.Sqrt(dx * dx + dz * dz);
+            var step = Math.Min(d, 300 * 0.25); // 300 m/s (sped up) at the 4 Hz capture rate
+            f = (f.x + dx / Math.Max(d, 1) * step, f.z + dz / Math.Max(d, 1) * step, f.startT);
+            flights[r.Id] = f;
+            if (next >= 0 && d < 150) { book.DeliveredPoint(r, next, t, (f.x, f.z)); Console.WriteLine($"[harness] logistics {r.Id}: point {next + 1} delivered"); }
+            else if (next < 0 && d < 150) { book.Ended(r); Console.WriteLine($"[harness] logistics {r.Id}: landed, done"); }
+            into.Add(new EntityState { Id = r.UnitId!, Type = r.Aircraft, Kind = "aircraft", Faction = faction, X = f.x, Y = 300, Z = f.z, Heading = Math.Atan2(dx, dz) * 180 / Math.PI, Speed = 60 });
+        }
+    }
+
     public string Describe() => $"{statics.Count} units, will destroy '{victim}'";
 
-    public SessionInfo Session(IntelMode requested) => new()
+    public SessionInfo Session() => new()
     {
         InMission = true,
-        Role = "host",
+        Role = single ? "single" : "host",
         Mission = "Harness mission",
         Map = mapKey,
         LocalFaction = faction,
         LocalPlayer = "You",
-        AllowAll = allowAll,
-        Intel = requested == IntelMode.All && allowAll ? IntelMode.All : IntelMode.Side,
     };
 
-    public double Capture(IntelMode intel, List<EntityState> into, List<GameEvent> events)
+    public double Capture(List<EntityState> into, List<GameEvent> events)
     {
         var t = clock.Elapsed.TotalSeconds;
         if (!loaded) { loaded = true; events.Add(new GameEvent { Kind = "missionLoaded", Text = "Harness mission" }); }
@@ -145,7 +254,7 @@ sealed class FakeWorld : IWorldSource
         bandit.RadarOnMe = (int)t % 20 >= 12 && (int)t % 20 < 18 ? 3 : (int)t % 10 < 5 ? 1 : 0;
         if (bandit.RadarOnMe == 0) bandit.JammingMe = true; // ...and jams me the rest of the time
         if (targets != null && targets.Contains(bandit.Id)) bandit.TargetRank = targets.IndexOf(bandit.Id) + 1;
-        if (Visible(intel, bandit, me) || bandit.RadarOnMe > 0) { into.Add(bandit); visible.Add(bandit.Id); }
+        if (Visible(bandit, me) || bandit.RadarOnMe > 0) { into.Add(bandit); visible.Add(bandit.Id); }
         else visible.Remove(bandit.Id);
 
         // An incoming missile from the locked SAM site between 8 s and 18 s.
@@ -162,6 +271,8 @@ sealed class FakeWorld : IWorldSource
             into.Add(msl);
         }
 
+        SimLogistics(t, into);
+        SimDrawings(t, me, bandit);
         foreach (var s in statics)
         {
             if (destroyed.Contains(s.id)) continue;
@@ -179,16 +290,60 @@ sealed class FakeWorld : IWorldSource
                 if (s.id == victim) e.RadarOnMe = 3;
                 else if (dist < 20000 && s.kind == "ground" && (s.id.GetHashCode() & 7) == 0) e.RadarOnMe = ((int)t / 3 % 3 == 0) ? 0 : (int)t / 3 % 3;
             }
-            if (Visible(intel, e, me) || e.RadarOnMe > 0) { into.Add(e); visible.Add(e.Id); }
+            if (Visible(e, me) || e.RadarOnMe > 0) { into.Add(e); visible.Add(e.Id); }
             else visible.Remove(e.Id);
         }
         return t;
     }
 
-    /// <summary>Side intel: enemies count as "detected" within 30 km of my plane.</summary>
-    private bool Visible(IntelMode intel, EntityState e, EntityState me)
+    /// <summary>mod 1.7: my drawings / teammates' drawings / nav, as the in-game tools would make them.</summary>
+    public readonly DrawLink Draw = new DrawLink { Sharing = "ok" };
+    private bool drewInGame;
+    private double teamAt = -10, wpAddedAt = -1;
+
+    private void SimDrawings(double t, EntityState me, EntityState bandit)
     {
-        if (e.Faction == faction || e.Faction == "Neutral" || intel == IntelMode.All) return true;
+        // 5 s in: "the pilot" draws on the in-game map: a note on the bandit, a BRA from me to it, a pen line, a ring.
+        if (!drewInGame && t > 5)
+        {
+            drewInGame = true;
+            Draw.Mine.Put(new Drawing { Id = "g-note", Kind = "note", Pts = new[] { bandit.X, bandit.Z }, Anchors = new string?[] { bandit.Id }, Text = "BANDIT", Color = "#ff5a4f", AuthorId = "you", AuthorName = "You" });
+            Draw.Mine.Put(new Drawing { Id = "g-bra", Kind = "bra", Pts = new[] { me.X, me.Z, bandit.X, bandit.Z }, Anchors = new string?[] { me.Id, bandit.Id }, Color = "#33ff33", Arrow = true, AuthorId = "you", AuthorName = "You" });
+            Draw.Mine.Put(new Drawing { Id = "g-pen", Kind = "pen", Pts = Enumerable.Range(0, 30).SelectMany(i => new[] { cx - 15000 + i * 600.0, cz + 8000 + 1500 * Math.Sin(i / 4.0) }).ToArray(), Color = "#ffd23f", AuthorId = "you", AuthorName = "You" });
+            Draw.Mine.Put(new Drawing { Id = "g-ring", Kind = "circle", Pts = new[] { cx, cz }, Rx = 10 * 1852, Rz = 10 * 1852, Text = "10nm", Color = "#39e6ff", AuthorId = "you", AuthorName = "You" });
+        }
+        // The wingman shares a note and a CAP circle every 5 s (heartbeat).
+        if (t - teamAt > 5)
+        {
+            teamAt = t;
+            Draw.SetTeam("p:101", "Wingman", new List<Drawing>
+            {
+                new Drawing { Id = "w-note", Kind = "note", Pts = new[] { cx + 18000, cz - 6000 }, Text = "CAP 2", Color = "#3fe05a", Rev = 1 },
+                new Drawing { Id = "w-ring", Kind = "circle", Pts = new[] { cx + 18000, cz - 6000 }, Rx = 8000, Rz = 8000, Color = "#3fe05a", Rev = 1 },
+            }, t);
+        }
+        Draw.ExpireTeam(t, 15);
+        // Navigation along the route the planner set; 40 s after it's set, "the pilot" adds a waypoint in game.
+        var route = Draw.Nav.Route;
+        if (route != null)
+        {
+            if (wpAddedAt < 0) wpAddedAt = t;
+            if (t - wpAddedAt > 40 && route.Wps.All(w => w.Id != "g-wp"))
+            {
+                route.Wps.Add(new NavWp { Id = "g-wp", X = cx - 20000, Z = cz - 20000, Label = (route.Wps.Count + 1).ToString() });
+                Draw.RouteDirty = true;
+                Console.WriteLine("[harness] in-game waypoint added to " + route.Name);
+            }
+            if (Draw.Nav.Update(me.X, me.Z, me.Heading, true, id => id == bandit.Id ? (bandit.X, bandit.Z) : ((double, double)?)null))
+                Console.WriteLine($"[harness] nav: next waypoint {Draw.Nav.Next + 1}/{route.Wps.Count}");
+        }
+        else wpAddedAt = -1;
+    }
+
+    /// <summary>Side intel: enemies count as "detected" within 30 km of my plane.</summary>
+    private bool Visible(EntityState e, EntityState me)
+    {
+        if (e.Faction == faction || e.Faction == "Neutral") return true;
         var near = Math.Sqrt((e.X - me.X) * (e.X - me.X) + (e.Z - me.Z) * (e.Z - me.Z)) < 30000;
         e.Detected = near;
         return near;

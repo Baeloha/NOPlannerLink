@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace NOPlannerLink.Core
 {
-    public enum IntelMode { Side, All }
 
     /// <summary>One unit as the planner sees it (docs/live-protocol.md, protocol v2).</summary>
     public sealed class EntityState
@@ -86,12 +85,18 @@ namespace NOPlannerLink.Core
         public bool InMission;
         /// <summary>single | host | client | menu</summary>
         public string Role = "menu";
-        public IntelMode Intel = IntelMode.Side;
-        public bool AllowAll;
+        /// <summary>In someone's multiplayer game (host or client): only what the player's side knows may leave the game.</summary>
+        public bool Multiplayer => Role == "host" || Role == "client";
+        /// <summary>mod 1.6: logistics requests available (null = this build has no logistics), and why not.</summary>
+        public bool? Logistics;
+        public string? LogisticsReason;
+        /// <summary>mod 1.7: drawings link available; whether my shared drawings reach my side (single | ok | noHostMod).</summary>
+        public string? DrawSharing;
 
         public bool SameAs(SessionInfo o) =>
             Mission == o.Mission && Map == o.Map && LocalFaction == o.LocalFaction && LocalPlayer == o.LocalPlayer
-            && InMission == o.InMission && Role == o.Role && Intel == o.Intel && AllowAll == o.AllowAll;
+            && InMission == o.InMission && Role == o.Role
+            && Logistics == o.Logistics && LogisticsReason == o.LogisticsReason && DrawSharing == o.DrawSharing;
     }
 
     /// <summary>A discrete game event (destroyed, launch, detected, lost...).</summary>
@@ -114,6 +119,8 @@ namespace NOPlannerLink.Core
         private Dictionary<string, EntityState> last = new Dictionary<string, EntityState>();
         private SessionInfo? lastSession;
         public string ModVersion = "0.0.0";
+        /// <summary>mod 1.5: keys that answer co-pilot tasks in game (sent in hello as "tasks"); null = no in-game tasks.</summary>
+        public (string accept, string decline)? TaskKeys;
 
         public string Hello(SessionInfo s)
         {
@@ -126,12 +133,20 @@ namespace NOPlannerLink.Core
                 .Prop("mod", "NOPlannerLink " + ModVersion)
                 .Prop("inMission", s.InMission)
                 .Prop("role", s.Role)
-                .Prop("intel", s.Intel == IntelMode.All ? "all" : "side")
-                .Prop("allowAll", s.AllowAll);
+                .Prop("intel", "side") // mod 1.8: "Everything" intel is gone; always what my side knows
+                .Prop("allowAll", false); // kept so older planners grey out their Everything button
             if (s.Mission != null) w.Prop("mission", s.Mission);
             if (s.Map != null) w.Prop("map", s.Map);
             if (s.LocalFaction != null) w.Prop("localFaction", s.LocalFaction);
             if (s.LocalPlayer != null) w.Prop("localPlayer", s.LocalPlayer);
+            if (s.Logistics.HasValue)
+            {
+                w.Key("logistics").BeginObject().Prop("enabled", s.Logistics.Value);
+                if (s.LogisticsReason != null) w.Prop("reason", s.LogisticsReason);
+                w.EndObject();
+            }
+            if (s.DrawSharing != null) w.Key("drawings").BeginObject().Prop("version", 1).Prop("sharing", s.DrawSharing).EndObject();
+            if (TaskKeys.HasValue) w.Key("tasks").BeginObject().Prop("accept", TaskKeys.Value.accept).Prop("decline", TaskKeys.Value.decline).EndObject();
             w.EndObject();
             return w.ToString();
         }

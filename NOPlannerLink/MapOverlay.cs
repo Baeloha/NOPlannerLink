@@ -29,6 +29,9 @@ namespace NOPlannerLink
         private TMP_FontAsset? font;
 
         public bool Visible = true;
+        private readonly string rootName;
+
+        public MapOverlay(string rootName = "NOPlannerOverlay") { this.rootName = rootName; }
 
         /// <summary>Replace what is drawn (empty set = clear). Applied on the next frame.</summary>
         public void Set(OverlaySet s)
@@ -67,7 +70,7 @@ namespace NOPlannerLink
                 var existing = map.GetComponentInChildren<TMP_Text>(true);
                 font = existing != null ? existing.font : TMP_Settings.defaultFontAsset;
             }
-            root = new GameObject("NOPlannerOverlay", typeof(RectTransform));
+            root = new GameObject(rootName, typeof(RectTransform));
             root.transform.SetParent(map.iconLayer.transform, false);
             root.transform.SetAsFirstSibling(); // under the unit icons
             var rrt = (RectTransform)root.transform;
@@ -77,17 +80,17 @@ namespace NOPlannerLink
 
             foreach (var l in set.Lines)
             {
-                var color = new Color(l.R, l.G, l.B, 0.95f);
+                var color = new Color(l.R, l.G, l.B, 0.95f * l.A);
                 int n = l.Pts.Length / 2;
                 var pts = new Vector2[n];
                 for (int i = 0; i < n; i++) pts[i] = new Vector2(l.Pts[2 * i], l.Pts[2 * i + 1]);
                 // Dark casing under the coloured line so it reads on any terrain.
                 for (int pass = 0; pass < 2; pass++)
                 {
-                    var c = pass == 0 ? new Color(0, 0, 0, 0.55f) : color;
+                    var c = pass == 0 ? new Color(0, 0, 0, 0.55f * l.A) : color;
                     var w = pass == 0 ? l.Width + 2 : l.Width;
-                    for (int i = 0; i + 1 < n; i++) AddSeg(pts[i], pts[i + 1], w, c);
-                    if (l.Closed && n > 2) AddSeg(pts[n - 1], pts[0], w, c);
+                    for (int i = 0; i + 1 < n; i++) AddLine(pts[i], pts[i + 1], w, c, l.Dash);
+                    if (l.Closed && n > 2) AddLine(pts[n - 1], pts[0], w, c, l.Dash);
                     if (l.Arrow && n >= 2)
                     {
                         // Arrow head: two short strokes at the last point, 14 px long on screen (scaled in Layout).
@@ -105,7 +108,7 @@ namespace NOPlannerLink
                     for (int i = 0; i < n && i < l.PointLabels.Length; i++)
                         if (!string.IsNullOrEmpty(l.PointLabels[i])) AddLabel(l.PointLabels[i], pts[i], color, 11, 12);
             }
-            foreach (var t in set.Labels) AddLabel(t.Text, new Vector2(t.X, t.Z), new Color(t.R, t.G, t.B, 1), 13, 0);
+            foreach (var t in set.Labels) AddLabel(t.Text, new Vector2(t.X, t.Z), new Color(t.R, t.G, t.B, t.A), t.Size, t.DyPx);
             lastInv = lastFactor = -1;
         }
 
@@ -126,6 +129,15 @@ namespace NOPlannerLink
             img.color = c;
             img.raycastTarget = false; // never block clicks on the map
             return img;
+        }
+
+        /// <summary>A segment, split into dashes of <paramref name="dashM"/> metres (with equal gaps) when dashed.</summary>
+        private void AddLine(Vector2 a, Vector2 b, float px, Color c, float dashM)
+        {
+            var len = Vector2.Distance(a, b);
+            if (dashM <= 0 || len <= dashM) { AddSeg(a, b, px, c); return; }
+            var dir = (b - a) / len;
+            for (float s = 0; s < len; s += 2 * dashM) AddSeg(a + dir * s, a + dir * Mathf.Min(s + dashM, len), px, c);
         }
 
         /// <summary>Px &lt; 0 marks an arrow stroke (−width, and −width−1000 for the second side).</summary>
@@ -150,7 +162,7 @@ namespace NOPlannerLink
             var bg = new GameObject("bg", typeof(RectTransform), typeof(Image));
             bg.transform.SetParent(go.transform, false);
             var bgImg = bg.GetComponent<Image>();
-            bgImg.color = new Color(0.04f, 0.06f, 0.08f, 0.75f);
+            bgImg.color = new Color(0.04f, 0.06f, 0.08f, 0.75f * c.a);
             bgImg.raycastTarget = false;
             var tgo = new GameObject("text", typeof(RectTransform));
             tgo.transform.SetParent(go.transform, false);
