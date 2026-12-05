@@ -8,7 +8,7 @@ A BepInEx 5 mod for **Nuclear Option** that streams the running game to the **NO
 - tanks, IFVs, SAMs, ships and other units appear at their real positions;
 - enemy radars that paint you are drawn as yellow lines to your plane, like on the in-game map, and **red when they lock on you**;
 - missiles coming at you get a red line to your plane, and jamming is shown (JAM badges, purple lines);
-- in Detected mode you can pick targets on the planner map and they are selected in your aircraft (enemies your side has detected only);
+- you can pick targets on the planner map and they are selected in your aircraft (enemies your side tracks only; in multiplayer they lock only when you accept them in game);
 - on the planner's start screen you can load the mission straight from the running game (no .json needed);
 - your planner routes, notes, lines, circles and ovals can be shown **on your in-game map** (Live tab → "Show on my in-game map"; only you see them);
 - the targets you lock in your aircraft are marked with a yellow reticle (primary target pulses);
@@ -28,12 +28,18 @@ A BepInEx 5 mod for **Nuclear Option** that streams the running game to the **NO
   theirs show fainter and read-only in game and in your planner. Needs the **host** to run NOPlannerLink;
 - **logistics (1.6):** buy an AI cargo-helicopter flight (UH-90 Ibis / VL-49 Tarantula) from the planner's Logistics tab, paid
   with faction funds: it waits for a free AI slot, flies the cargo to the drop points you clicked, and returns. Host setting;
+- **fair play (1.8):** the planner only ever gets what your side knows, the same picture as your in-game map (see below), and every new planner connection must be allowed in game;
 - **co-pilot (1.5):** a friend on another PC or a tablet joins your planner with a code, sees your aircraft (speed, altitude,
   fuel, weapons, flares, damage) and your picture, and sends you targets (one, or a named basket of several), requests to drop a target, routes and calls that **pop up in your game** —
   accept with **Right Ctrl+Y**, decline with **Right Ctrl+N**.
 
-The mod only reads the game, with three exceptions you trigger yourself: selecting targets for your own aircraft from the planner (Detected mode only, the same targets you could click on the in-game map), drawing your own plan on your own in-game map (other players don't see it), and showing your co-pilot's tasks on your screen (a target is only locked when you press the accept key). It opens a WebSocket on `127.0.0.1:8787` (your
-own PC only), and the planner in your browser connects to it.
+The mod mostly reads the game. What it changes, you trigger yourself:
+- selecting targets for your own aircraft from the planner (the same targets you could click on the in-game map; in multiplayer only after you accept them in game);
+- drawing on your own in-game map, and your co-pilot's tasks on your screen (a target is only locked when you press the accept key);
+- drawings you choose to share go to teammates on your side who run the mod, through a modded host;
+- logistics flights, only if the **host** turns `Logistics.Enabled` on (off by default): the host's game spawns an AI cargo helicopter paid with faction funds.
+
+It opens a WebSocket on `127.0.0.1:8787` (your own PC only), and the planner in your browser connects to it once you allow it in game.
 
 ## Install
 
@@ -96,7 +102,7 @@ Only the same PC can connect (the mod listens on `127.0.0.1`), web pages other t
 
 ## Protocol
 
-JSON over WebSocket: `hello`, `snapshot`, `delta`, `event`, `mission`, `ownship`, `taskReply`, `logistics`, `drawings`, `drawingsPatch`, `teamDrawings`, `nav` and `routeEdit` messages; the planner sends `setIntel`, `resync`, `target`, `getMission`, `overlay`, `task`, `taskCancel`, `logistics`, `drawingsPatch`, `getDrawings`, `drawingsShow` and `nav`.
+JSON over WebSocket. A new connection first gets `auth` (`required` / `waiting` / `ok` / `denied`) and answers with `auth` (the pass) or `pair` (ask the player); then `hello`, `snapshot`, `delta`, `event`, `mission`, `ownship`, `taskReply`, `logistics`, `drawings`, `drawingsPatch`, `teamDrawings`, `nav` and `routeEdit` messages; the planner sends `resync`, `target`, `getMission`, `overlay`, `task`, `taskCancel`, `logistics`, `drawingsPatch`, `getDrawings`, `drawingsShow` and `nav`.
 The full spec is in the planner repository, `docs/live-protocol.md`.
 
 ## Build from source
@@ -107,12 +113,12 @@ You need the .NET SDK (8+) and a copy of the game's `NuclearOption_Data/Managed`
 GAME_DIR="/path/to/Nuclear Option" ./build.sh      # → dist/NOPlannerLink.dll (+ sha256), runs the tests
 ```
 
-- `LinkCore/` holds the protocol, JSON writer and WebSocket server. It has no Unity dependencies and is compiled into the plugin as source.
-- `NOPlannerLink/` is the BepInEx plugin: `Plugin.cs` (config, update loop), `GameWorld.cs` (reads `UnitRegistry` and the faction tracking database), `MapOverlay.cs` (draws the planner's plan on the in-game map), `HostGate.cs` (host permission for "Everything"), `Ownship.cs` (your aircraft for the co-pilot), `TaskOverlay.cs` (the on-screen co-pilot task prompt), `Logistics.cs` (host-side logistics flights: Harmony patches on FactionHQ.DeployAIAircraft / RegisterFactionUnit / RemoveFactionUnit and AIHeloTransportState).
+- `LinkCore/` holds the protocol, JSON writer, WebSocket server (with the in-game approval), mission filter, drawings, navigation and logistics logic. It has no Unity dependencies and is compiled into the plugin as source.
+- `NOPlannerLink/` is the BepInEx plugin: `Plugin.cs` (config, update loop), `GameWorld.cs` (reads `UnitRegistry` and the faction tracking database, as the in-game map shows it), `MapOverlay.cs` (draws the plan on the in-game map), `MapTools.cs` / `MapToolsUi.cs` (drawing tools on the full map), `HudLabels.cs` (3D-view labels and rings), `DrawShare.cs` (drawings shared through the host), `HostGate.cs` (knows which players run the mod), `Ownship.cs` (your aircraft for the co-pilot), `TaskOverlay.cs` (the on-screen co-pilot task and "allow planner" prompts), `Logistics.cs` (host-side logistics flights: Harmony patches on FactionHQ.DeployAIAircraft / RegisterFactionUnit / RemoveFactionUnit and AIHeloTransportState).
 - `LinkCore.Tests/` contains unit tests and a real WebSocket end-to-end test (`dotnet test LinkCore.Tests`).
 - `LinkHarness/` is a fake game for testing the planner without Nuclear Option:
-  `dotnet run --project LinkHarness -- path/to/mission.json --faction Boscali [--allow-all] [--answer accept|decline|none]`
-  (co-pilot tasks are answered automatically after 3 s, or type `y` / `n` + Enter).
+  `dotnet run --project LinkHarness -- path/to/mission.json --faction Boscali [--single] [--answer accept|decline|none]`
+  (multiplayer host rules by default, `--single` for single-player; the "allow planner" prompt and co-pilot tasks are answered automatically after 3 s, or type `y` / `n` + Enter).
 
 ## AI assistance
 
