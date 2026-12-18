@@ -21,7 +21,7 @@ var world = new FakeWorld(faction, single, missionPath);
 using var server = new WsServer(port, new OriginPolicy("*").Allowed, Console.WriteLine);
 server.Start();
 var answer = Opt("--answer") ?? "accept";
-var link = new LinkService(server, 4, "1.9.0-harness") { Draw = world.Draw };
+var link = new LinkService(server, 4, "1.10.0-harness") { Draw = world.Draw };
 world.Draw.Mine.Changed += () => Console.WriteLine($"[harness] my drawings: {string.Join(", ", world.Draw.Mine.Live.Select(d => $"{d.Kind}:{d.Id}({d.Origin} r{d.Rev}{(d.Text != "" ? " " + d.Text : "")})"))}");
 world.Draw.NavChanged += () => Console.WriteLine($"[harness] nav route: {world.Draw.Nav.Route?.Name ?? "none"} ({world.Draw.Nav.Route?.Wps.Count ?? 0} wps)");
 link.SetTaskKeys("RCtrl+Y", "RCtrl+N");
@@ -170,6 +170,46 @@ sealed class FakeWorld : IWorldSource
     /// <summary>Game 0.35 (mod 1.9): logistics is off, like the real mod. <c>--logistics</c> keeps the 0.34 fake for planner work.</summary>
     public static bool FakeLogistics = Environment.GetCommandLineArgs().Contains("--logistics");
     private static readonly UnavailableLogistics unavailable = new UnavailableLogistics(UnavailableLogistics.Game035);
+    // mod 1.10: airbases from the mission file. My bases: runway bases serve planes + helicopters, helipads
+    // helicopters only. 20 s in, my first runway base loses its plane hangars (helicopters only); 40 s in, my second
+    // base is disabled. Other factions' bases: owner only.
+    private List<(string id, string name, string faction, double x, double z, bool helipad)>? airbaseList;
+    public void Airbases(List<AirbaseState> into)
+    {
+        if (!loaded || missionText == null) return;
+        if (airbaseList == null)
+        {
+            airbaseList = new();
+            using var doc = JsonDocument.Parse(missionText);
+            if (doc.RootElement.TryGetProperty("airbases", out var arr))
+                foreach (var a in arr.EnumerateArray())
+                {
+                    if (a.TryGetProperty("Disabled", out var d) && d.ValueKind == JsonValueKind.True) continue;
+                    var id = a.GetProperty("UniqueName").GetString() ?? "";
+                    if (id.StartsWith("<UNIT_AIRBASE>")) continue;
+                    var name = a.TryGetProperty("DisplayName", out var dn) ? dn.GetString() ?? id : id;
+                    var f = a.TryGetProperty("faction", out var fv) ? fv.GetString() ?? "" : "";
+                    var c = a.GetProperty("Center");
+                    var n = name.ToLowerInvariant();
+                    airbaseList.Add((id, name, f, c.GetProperty("x").GetDouble(), c.GetProperty("z").GetDouble(), n.Contains("heli") || n.Contains("enrichment")));
+                }
+        }
+        var t = clock.Elapsed.TotalSeconds;
+        int myIndex = 0;
+        foreach (var (id, name, f, x, z, helipad) in airbaseList)
+        {
+            var st = new AirbaseState { Id = id, Name = name, Faction = string.IsNullOrEmpty(f) || f == "None" ? null : f, X = x, Z = z, Mine = f == faction };
+            if (st.Mine)
+            {
+                if (!helipad && !(myIndex == 0 && t > 20)) { st.Aircraft.Add("Multirole1"); st.Aircraft.Add("Fighter1"); }
+                st.Aircraft.Add("UtilityHelo1");
+                if (myIndex == 1 && t > 40) { st.Disabled = true; st.Aircraft.Clear(); }
+                myIndex++;
+            }
+            into.Add(st);
+        }
+    }
+
     public ILogisticsLink? Logistics => !FakeLogistics ? unavailable : logistics ??= new LocalLogistics(new FakeEconomy(this), () => new LogiPlayer("you", "You", faction), () => (true, null));
     private readonly Dictionary<string, (double x, double z, double startT)> flights = new();
 

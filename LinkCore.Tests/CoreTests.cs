@@ -149,6 +149,15 @@ public class ServerTests
             return 1;
         }
         public IReadOnlyCollection<string> Destroyed => Array.Empty<string>();
+        public bool HangarHit;
+        public void Airbases(List<AirbaseState> into)
+        {
+            var mine = new AirbaseState { Id = "Maris Airport", Name = "Maris Airport", Faction = "A", X = 1, Z = 2, Mine = true };
+            mine.Aircraft.Add("UtilityHelo1");
+            if (!HangarHit) mine.Aircraft.Add("Multirole1");
+            into.Add(mine);
+            into.Add(new AirbaseState { Id = "Enemy Field", Faction = "B", X = 5, Z = 5 });
+        }
     }
 
     private static Task Send(ClientWebSocket ws, string json) => ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, default);
@@ -177,6 +186,9 @@ public class ServerTests
     }
 
     /// <summary>Next message, skipping the separate ownship stream (mod 1.5).</summary>
+    /// <summary>Most tests skip the airbases feed (mod 1.10) like ownship; the airbase test reads it.</summary>
+    private static bool KeepAirbases;
+
     private static async Task<JsonElement> Next(ClientWebSocket ws)
     {
         var buf = new byte[1 << 16];
@@ -191,8 +203,53 @@ public class ServerTests
                 sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
             } while (!r.EndOfMessage);
             var el = JsonDocument.Parse(sb.ToString()).RootElement.Clone();
-            if (el.GetProperty("type").GetString() != "ownship") return el;
+            var ty = el.GetProperty("type").GetString();
+            if (ty != "ownship" && (ty != "airbases" || KeepAirbases)) return el;
         }
+    }
+
+    [Fact]
+    public async Task AirbasesSendMySideStateOnlyAndUpdateOnChange()
+    {
+        var port = 18787 + Random.Shared.Next(1000);
+        using var server = new WsServer(port, new OriginPolicy(OriginPolicy.Default).Allowed, _ => { });
+        server.Start();
+        var link = new LinkService(server, 20, "test");
+        var world = new World();
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{port}"), default);
+        var t = 0.0;
+        var pump = Task.Run(async () =>
+        {
+            for (int i = 0; i < 600 && ws.State == WebSocketState.Open; i++)
+            {
+                t = i * 0.06;
+                if (i == 100) world.HangarHit = true;
+                link.Tick(t, world);
+                if (link.Pairing != null) link.AnswerPairing(true, t);
+                await Task.Delay(10);
+            }
+        });
+        KeepAirbases = true;
+        try
+        {
+            await Pair(ws);
+            var m = await NextOf(ws, "airbases");
+            var list = m.GetProperty("list");
+            Assert.Equal(2, list.GetArrayLength());
+            var mine = list[0].GetProperty("status");
+            Assert.False(mine.GetProperty("disabled").GetBoolean());
+            Assert.Equal(new[] { "Multirole1", "UtilityHelo1" }, mine.GetProperty("aircraft").EnumerateArray().Select(x => x.GetString()).ToArray());
+            // other factions' bases: owner only, never their state
+            Assert.Equal("B", list[1].GetProperty("faction").GetString());
+            Assert.False(list[1].TryGetProperty("status", out _));
+            // a destroyed hangar is sent once it changes
+            m = await NextOf(ws, "airbases");
+            Assert.Single(m.GetProperty("list")[0].GetProperty("status").GetProperty("aircraft").EnumerateArray());
+        }
+        finally { KeepAirbases = false; }
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", default);
+        await pump;
     }
 
     [Fact]

@@ -45,6 +45,12 @@ namespace NOPlannerLink.Core
 
         /// <summary>mod 1.6: logistics requests (null = not supported by this world).</summary>
         ILogisticsLink? Logistics { get; }
+
+        /// <summary>
+        /// mod 1.10: every airbase with its owner; my own faction's bases also with their working state (disabled,
+        /// aircraft a working hangar can still spawn). Never the state of other factions' bases.
+        /// </summary>
+        void Airbases(List<AirbaseState> into);
     }
 
     /// <summary>
@@ -62,6 +68,9 @@ namespace NOPlannerLink.Core
         private string lastOwnship = "";
         private readonly List<string> logiOut = new List<string>();
         private double ownshipAt = -1e9;
+        private readonly AirbaseFeed airbaseFeed = new AirbaseFeed();
+        private readonly List<AirbaseState> airbases = new List<AirbaseState>();
+        private double airbasesAt = -1e9;
 
         /// <summary>mod 1.7: drawings / nav link (null = not supported by this world).</summary>
         public DrawLink? Draw { get; set; }
@@ -321,6 +330,21 @@ namespace NOPlannerLink.Core
                 drawOut.Clear();
                 try { Draw.Poll(drawOut, joined); } catch (Exception) { /* never break the frame loop */ }
                 foreach (var m in drawOut) server.Broadcast(m);
+            }
+
+            // mod 1.10: airbases (owner; my side's working state) — checked every 2 s, sent when changed or on join.
+            if (joined || now - airbasesAt >= 2)
+            {
+                airbasesAt = now;
+                airbases.Clear();
+                string? abMsg = null;
+                try
+                {
+                    if (session.InMission) world.Airbases(airbases);
+                    abMsg = airbaseFeed.Message(airbases, joined);
+                }
+                catch (Exception) { /* never break the frame loop */ }
+                if (abMsg != null) server.Broadcast(abMsg);
             }
 
             // mod 1.5: my aircraft for the co-pilot — sent when it changes, and every 2 s anyway.

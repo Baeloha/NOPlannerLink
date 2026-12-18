@@ -3,7 +3,7 @@
 A BepInEx 5 mod for **Nuclear Option** that streams the running game to the **NO Mission Planner**
 (https://nuclear-planner.vercel.app), so the planner's map follows the real battle.
 
-**Game version:** 1.9.0 is built for Nuclear Option **0.35** (Unity 6). Use 1.8.0 on game 0.34. The planner knows all three
+**Game version:** 1.9.0 and later are built for Nuclear Option **0.35** (Unity 6). Use 1.8.0 on game 0.34. The planner knows all three
 maps (Heartland, Ignus Archipelago and the new **Inverno**), the C-75 Mercator, Q-4D Hammerhead and the other 0.35 units,
 and shows the units an aircraft carries as cargo.
 
@@ -34,6 +34,10 @@ and shows the units an aircraft carries as cargo.
 - **logistics (1.6, off since 1.9):** game 0.35 replaced the cargo system (the munition pallets are gone, cargo is now
   vehicles carried inside aircraft) and the helicopter transport AI this feature steered, so logistics flights are turned
   off until they are rebuilt on the new system. The planner's Logistics tab says so;
+- **airbase status (1.10):** your side's airbases show on the planner map (2D and 3D) whether they can launch
+  planes and helicopters, helicopters only, planes only, or nothing, from the hangars that are still standing and the
+  base being enabled; it updates as hangars are destroyed or bases are captured. Other sides' bases only show their owner,
+  like the in-game map;
 - **fair play (1.8):** the planner only ever gets what your side knows, the same picture as your in-game map (see below), and every new planner connection must be allowed in game;
 - **co-pilot (1.5):** a friend on another PC or a tablet joins your planner with a code, sees your aircraft (speed, altitude,
   fuel, weapons, flares, damage) and your picture, and sends you targets (one, or a named basket of several), requests to drop a target, routes and calls that **pop up in your game** —

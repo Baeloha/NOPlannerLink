@@ -42,6 +42,45 @@ namespace NOPlannerLink
         /// <summary>mod 1.6 logistics (set by the plugin; null until then).</summary>
         public ILogisticsLink? Logistics { get; set; }
 
+        /// <summary>
+        /// mod 1.10: all airbases with their owner; my faction's bases also with their working state. A base serves an
+        /// aircraft type while a hangar that isn't destroyed can spawn it (Airbase.CanSpawnAircraft); a disabled base
+        /// serves nothing. Other factions' bases: owner and position only (as the in-game map shows them).
+        /// </summary>
+        public void Airbases(List<AirbaseState> into)
+        {
+            GameManager.GetLocalHQ(out var myHq);
+            foreach (var kv in FactionRegistry.airbaseLookup)
+            {
+                var ab = kv.Value;
+                if (ab == null) continue;
+                var hq = ab.CurrentHQ;
+                var p = (ab.center != null ? ab.center : ab.transform).GlobalPosition();
+                var st = new AirbaseState
+                {
+                    Id = ab.SavedAirbase != null && !string.IsNullOrEmpty(ab.SavedAirbase.UniqueName) ? ab.SavedAirbase.UniqueName : kv.Key,
+                    Name = ab.SavedAirbase != null && !string.IsNullOrEmpty(ab.SavedAirbase.DisplayName) ? ab.SavedAirbase.DisplayName : null,
+                    Faction = hq != null && hq.faction != null ? hq.faction.factionName : null,
+                    X = p.x,
+                    Z = p.z,
+                    Mine = myHq != null && hq == myHq,
+                };
+                if (st.Mine)
+                {
+                    st.Disabled = ab.disabled;
+                    if (!ab.disabled)
+                        foreach (var h in ab.hangars)
+                        {
+                            if (h == null || h.Disabled) continue;
+                            foreach (var def in h.GetAvailableAircraft())
+                                if (def != null && !string.IsNullOrEmpty(def.jsonKey) && !st.Aircraft.Contains(def.jsonKey)) st.Aircraft.Add(def.jsonKey);
+                        }
+                }
+                into.Add(st);
+            }
+            into.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
+        }
+
         /// <summary>The planner's routes / notes / shapes drawn on the local in-game map.</summary>
         public readonly MapOverlay Overlay = new MapOverlay();
 
