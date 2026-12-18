@@ -1,7 +1,12 @@
 # NOPlannerLink
 
 A BepInEx 5 mod for **Nuclear Option** that streams the running game to the **NO Mission Planner**
-(https://nuclear-planner.vercel.app), so the planner's map follows the real battle:
+(https://nuclear-planner.vercel.app), so the planner's map follows the real battle.
+
+**Game version:** 1.9.0 is built for Nuclear Option **0.35** (Unity 6). Use 1.8.0 on game 0.34. The planner knows all three
+maps (Heartland, Ignus Archipelago and the new **Inverno**), the C-75 Mercator, Q-4D Hammerhead and the other 0.35 units,
+and shows the units an aircraft carries as cargo.
+
 
 - your aircraft moves live on the planner map (cyan), with a trail and a "follow me" option;
 - **players on your team are green**, friendly AI is blue, and enemies are red;
@@ -26,8 +31,9 @@ A BepInEx 5 mod for **Nuclear Option** that streams the running game to the **NO
 - **3D view (1.7):** the next two waypoints (`WP2 4.2nm 045°`), BRA labels, notes on their contact, and range circles as rings;
 - **sharing (1.7):** your drawings are shared with teammates on your side who run the mod (a drawing can be made private);
   theirs show fainter and read-only in game and in your planner. Needs the **host** to run NOPlannerLink;
-- **logistics (1.6):** buy an AI cargo-helicopter flight (UH-90 Ibis / VL-49 Tarantula) from the planner's Logistics tab, paid
-  with faction funds: it waits for a free AI slot, flies the cargo to the drop points you clicked, and returns. Host setting;
+- **logistics (1.6, off since 1.9):** game 0.35 replaced the cargo system (the munition pallets are gone, cargo is now
+  vehicles carried inside aircraft) and the helicopter transport AI this feature steered, so logistics flights are turned
+  off until they are rebuilt on the new system. The planner's Logistics tab says so;
 - **fair play (1.8):** the planner only ever gets what your side knows, the same picture as your in-game map (see below), and every new planner connection must be allowed in game;
 - **co-pilot (1.5):** a friend on another PC or a tablet joins your planner with a code, sees your aircraft (speed, altitude,
   fuel, weapons, flares, damage) and your picture, and sends you targets (one, or a named basket of several), requests to drop a target, routes and calls that **pop up in your game** —
@@ -36,8 +42,7 @@ A BepInEx 5 mod for **Nuclear Option** that streams the running game to the **NO
 The mod mostly reads the game. What it changes, you trigger yourself:
 - selecting targets for your own aircraft from the planner (the same targets you could click on the in-game map; in multiplayer only after you accept them in game);
 - drawing on your own in-game map, and your co-pilot's tasks on your screen (a target is only locked when you press the accept key);
-- drawings you choose to share go to teammates on your side who run the mod, through a modded host;
-- logistics flights, only if the **host** turns `Logistics.Enabled` on (off by default): the host's game spawns an AI cargo helicopter paid with faction funds.
+- drawings you choose to share go to teammates on your side who run the mod, through a modded host.
 
 It opens a WebSocket on `127.0.0.1:8787` (your own PC only), and the planner in your browser connects to it once you allow it in game.
 
@@ -83,9 +88,6 @@ Only the same PC can connect (the mod listens on `127.0.0.1`), web pages other t
 | General.Port | 8787 | Local WebSocket port |
 | General.UpdateRateHz | 4 | Position updates per second |
 | Map.ShowPlannerDrawings | true | Show the routes / drawings you send from the planner on your in-game map |
-| Logistics.Enabled | false | **Host** setting: allow logistics requests in your game (single-player always allows them) |
-| Logistics.CooldownMinutesPerDrop | 6 | Per player: minutes before the next request, per drop point |
-| Logistics.MaxQueuedPerPlayer | 2 | Requests a player may have waiting for a free AI slot |
 | Tools.RailKey / UndoKey / RedoKey | H / Z / Y | Drawing tools on the full map (1.7) |
 | Tools.NumberKeys | true | Keys 1–8 pick a tool while the full map is open |
 | Tools.CustomColors | | Your own drawing colours (#rrggbb, up to 6) |
@@ -114,7 +116,7 @@ GAME_DIR="/path/to/Nuclear Option" ./build.sh      # → dist/NOPlannerLink.dll 
 ```
 
 - `LinkCore/` holds the protocol, JSON writer, WebSocket server (with the in-game approval), mission filter, drawings, navigation and logistics logic. It has no Unity dependencies and is compiled into the plugin as source.
-- `NOPlannerLink/` is the BepInEx plugin: `Plugin.cs` (config, update loop), `GameWorld.cs` (reads `UnitRegistry` and the faction tracking database, as the in-game map shows it), `MapOverlay.cs` (draws the plan on the in-game map), `MapTools.cs` / `MapToolsUi.cs` (drawing tools on the full map), `HudLabels.cs` (3D-view labels and rings), `DrawShare.cs` (drawings shared through the host), `HostGate.cs` (knows which players run the mod), `Ownship.cs` (your aircraft for the co-pilot), `TaskOverlay.cs` (the on-screen co-pilot task and "allow planner" prompts), `Logistics.cs` (host-side logistics flights: Harmony patches on FactionHQ.DeployAIAircraft / RegisterFactionUnit / RemoveFactionUnit and AIHeloTransportState).
+- `NOPlannerLink/` is the BepInEx plugin: `Plugin.cs` (config, update loop), `GameWorld.cs` (reads `UnitRegistry` and the faction tracking database, as the in-game map shows it), `MapOverlay.cs` (draws the plan on the in-game map), `MapTools.cs` / `MapToolsUi.cs` (drawing tools on the full map), `HudLabels.cs` (3D-view labels and rings), `DrawShare.cs` (drawings shared through the host), `HostGate.cs` (knows which players run the mod), `Ownship.cs` (your aircraft for the co-pilot), `TaskOverlay.cs` (the on-screen co-pilot task and "allow planner" prompts). `Logistics.cs` (the 0.34 host-side logistics flights) is left out of the build since 1.9 and kept for the rebuild on the 0.35 cargo system.
 - `LinkCore.Tests/` contains unit tests and a real WebSocket end-to-end test (`dotnet test LinkCore.Tests`).
 - `LinkHarness/` is a fake game for testing the planner without Nuclear Option:
   `dotnet run --project LinkHarness -- path/to/mission.json --faction Boscali [--single] [--answer accept|decline|none]`

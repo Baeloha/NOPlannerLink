@@ -354,6 +354,17 @@ namespace NOPlannerLink.Core
     /// Logistics where this game decides (single-player, the host, the harness): the book lives here.
     /// <see cref="Me"/> is the local player; remote players (host only) go through <see cref="Submit"/> / <see cref="Cancel"/>.
     /// </summary>
+    /// <summary>Logistics that isn't available here: every request is refused with <see cref="Reason"/> (hello says why).</summary>
+    public sealed class UnavailableLogistics : ILogisticsLink
+    {
+        public const string Game035 = "Logistics isn't available on game 0.35 yet: the game's new cargo system needs this feature rebuilt.";
+        public readonly string Reason;
+        public UnavailableLogistics(string reason) { Reason = reason; }
+        public string? FromPlanner(string json, double now) => LogisticsBook.Reply(JsonFields.GetString(json, "id") ?? "", false, Reason);
+        public void Poll(double now, List<string> into) { }
+        public bool Enabled(out string? reason) { reason = Reason; return false; }
+    }
+
     public sealed class LocalLogistics : ILogisticsLink
     {
         public readonly LogisticsBook Book = new LogisticsBook();

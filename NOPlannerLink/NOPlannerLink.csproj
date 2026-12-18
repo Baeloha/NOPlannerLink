@@ -10,7 +10,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>NOPlannerLink</AssemblyName>
     <RootNamespace>NOPlannerLink</RootNamespace>
-    <Version>1.4.0</Version>
+    <Version>1.9.0</Version>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <GameDir Condition="'$(GameDir)' == ''">$(MSBuildThisFileDirectory)../../raw/game</GameDir>
@@ -24,12 +24,16 @@
   <!-- The game-independent core is compiled in, so the release is a single DLL. -->
   <ItemGroup>
     <Compile Include="../LinkCore/*.cs" />
+    <!-- Game 0.35 replaced the cargo system and the helicopter transport AI this hooked into: kept for the rebuild, not built. -->
+    <Compile Remove="Logistics.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <Reference Include="$(GameDir)/BepInEx/core/BepInEx.dll" Private="false" />
     <Reference Include="$(GameDir)/BepInEx/core/0Harmony.dll" Private="false" />
     <Reference Include="$(Managed)/Assembly-CSharp.dll" Private="false" />
+    <!-- Game 0.35 (Unity 6) assemblies are built against netstandard 2.1. -->
+    <Reference Include="$(Managed)/netstandard.dll" Private="false" Condition="Exists('$(Managed)/netstandard.dll')" />
     <Reference Include="$(Managed)/Mirage.dll" Private="false" />
     <Reference Include="$(Managed)/Mirage.SocketLayer.dll" Private="false" />
     <Reference Include="$(Managed)/Mirage.Components.dll" Private="false" />

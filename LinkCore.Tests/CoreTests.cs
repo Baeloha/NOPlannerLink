@@ -707,3 +707,17 @@ public class MissionFilterTests
         Assert.Equal(before.RootElement.GetProperty("airbases").GetArrayLength(), after.RootElement.GetProperty("airbases").GetArrayLength());
     }
 }
+
+public class UnavailableLogisticsTests
+{
+    [Fact]
+    public void RefusesWithTheReason()
+    {
+        var l = new UnavailableLogistics(UnavailableLogistics.Game035);
+        Assert.False(l.Enabled(out var why));
+        Assert.Contains("0.35", why);
+        var reply = System.Text.Json.JsonDocument.Parse(l.FromPlanner("{\"type\":\"logistics\",\"op\":\"request\",\"id\":\"r1\"}", 0)!).RootElement;
+        Assert.Equal("r1", reply.GetProperty("id").GetString());
+        Assert.False(reply.GetProperty("ok").GetBoolean());
+    }
+}

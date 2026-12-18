@@ -19,7 +19,7 @@ namespace NOPlannerLink
     {
         public const string Guid = "NOPlannerLink";
         public const string Name = "NO Planner Link";
-        public const string Version = "1.8.0";
+        public const string Version = "1.9.0";
         /// <summary>For classes without their own logger.</summary>
         internal static BepInEx.Logging.ManualLogSource? Log;
 
@@ -34,10 +34,6 @@ namespace NOPlannerLink
         private ConfigEntry<float> promptSeconds = null!;
         private ConfigEntry<float> promptVolume = null!;
         private readonly TaskOverlay taskOverlay = new TaskOverlay();
-        private ConfigEntry<bool> logisticsEnabled = null!;
-        private ConfigEntry<float> logisticsMinutes = null!;
-        private ConfigEntry<int> logisticsMaxQueued = null!;
-        private Logistics? logistics;
         // mod 1.7: drawings / nav / sharing
         private readonly DrawLink draw = new DrawLink();
         private readonly MapOverlay drawOverlay = new MapOverlay("NOPlannerDrawings");
@@ -76,13 +72,6 @@ namespace NOPlannerLink
             promptSeconds = Config.Bind("Co-pilot", "PromptSeconds", 60f, new ConfigDescription(
                 "How long a task waits on screen for an answer (0 = until answered). Unanswered tasks go back to the planner tab.", new AcceptableValueRange<float>(0f, 600f)));
             promptVolume = Config.Bind("Co-pilot", "PromptVolume", 0.6f, new ConfigDescription("Volume of the new-task tone (0 = silent).", new AcceptableValueRange<float>(0f, 1f)));
-            logisticsEnabled = Config.Bind("Logistics", "Enabled", false,
-                "HOST setting: let players who run the planner buy AI logistics flights (cargo helicopters) with faction funds. " +
-                "Only the host's setting counts; single-player always allows it.");
-            logisticsMinutes = Config.Bind("Logistics", "CooldownMinutesPerDrop", 6f, new ConfigDescription(
-                "Cooldown per drop point before the same player may request again (6 = one point 6 min, two points 12 min).", new AcceptableValueRange<float>(0f, 60f)));
-            logisticsMaxQueued = Config.Bind("Logistics", "MaxQueuedPerPlayer", 2, new ConfigDescription(
-                "How many requests a player may have waiting for a free AI slot.", new AcceptableValueRange<int>(1, 10)));
             showOnMinimap = Config.Bind("Map", "ShowOnMinimap", true, "Show your drawings and route on the cockpit minimap too, not only on the full map.");
             showTeam = Config.Bind("Sharing", "ShowTeam", true, "Show the drawings teammates on your side share (they need NOPlannerLink 1.7, and so does the host).");
             allowedOrigins = Config.Bind("Security", "AllowedOrigins", OriginPolicy.Default,
@@ -109,15 +98,9 @@ namespace NOPlannerLink
             gate = new HostGate(Logger);
             world = new GameWorld(gate, Logger);
             world.Overlay.Visible = showDrawings.Value;
-            try
-            {
-                logistics = new Logistics(logisticsEnabled, logisticsMinutes, logisticsMaxQueued, gate, Logger);
-                world.Logistics = logistics;
-            }
-            catch (Exception e)
-            {
-                Logger.LogError("NOPlannerLink logistics unavailable (game changed?): " + e.Message);
-            }
+            // Game 0.35 replaced cargo (pallets → carried units) and the helicopter transport AI: logistics is off until
+            // it is rebuilt on the new system. The planner is told why.
+            world.Logistics = new UnavailableLogistics(UnavailableLogistics.Game035);
             showDrawings.SettingChanged += (_, __) => world.Overlay.Visible = showDrawings.Value;
             link = new LinkService(server, rateHz.Value, Version) { Draw = draw };
             try
@@ -253,7 +236,6 @@ namespace NOPlannerLink
             try
             {
                 gate.Tick();
-                logistics?.Tick();
                 link.Tick(Time.unscaledTimeAsDouble, world);
                 if (link.Pairing != null)
                 {

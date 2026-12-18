@@ -33,7 +33,8 @@ namespace NOPlannerLink
                 data[i] = Mathf.Sin(2 * Mathf.PI * f * t) * env * 0.5f;
             }
             chime = AudioClip.Create("NOPlannerLinkTask", n, 1, rate, false);
-            chime.SetData(data, 0);
+            // Unity 6 (game 0.35) added a ReadOnlySpan overload the net472 compiler can't see: call the array one by name.
+            typeof(AudioClip).GetMethod(nameof(AudioClip.SetData), new[] { typeof(float[]), typeof(int) })!.Invoke(chime, new object[] { data, 0 });
         }
 
         public void SetVolume(float v)

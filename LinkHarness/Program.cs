@@ -2,7 +2,7 @@ using System.Text.Json;
 using NOPlannerLink.Core;
 
 // Fake Nuclear Option session for testing the planner without the game.
-//   dotnet run -- [mission.json] [--faction Boscali] [--single] [--port 8787] [--answer accept|decline|none]
+//   dotnet run -- [mission.json] [--faction Boscali] [--single] [--port 8787] [--answer accept|decline|none] [--logistics]
 // Default role is "host" (multiplayer: the mission is sent without enemies and planner targets go through the
 // in-game prompt); --single plays single-player (full mission, targets lock directly).
 // Co-pilot tasks (mod 1.5) are answered automatically 3 s after they appear (default: accept), as if the
@@ -21,7 +21,7 @@ var world = new FakeWorld(faction, single, missionPath);
 using var server = new WsServer(port, new OriginPolicy("*").Allowed, Console.WriteLine);
 server.Start();
 var answer = Opt("--answer") ?? "accept";
-var link = new LinkService(server, 4, "1.8.0-harness") { Draw = world.Draw };
+var link = new LinkService(server, 4, "1.9.0-harness") { Draw = world.Draw };
 world.Draw.Mine.Changed += () => Console.WriteLine($"[harness] my drawings: {string.Join(", ", world.Draw.Mine.Live.Select(d => $"{d.Kind}:{d.Id}({d.Origin} r{d.Rev}{(d.Text != "" ? " " + d.Text : "")})"))}");
 world.Draw.NavChanged += () => Console.WriteLine($"[harness] nav route: {world.Draw.Nav.Route?.Name ?? "none"} ({world.Draw.Nav.Route?.Wps.Count ?? 0} wps)");
 link.SetTaskKeys("RCtrl+Y", "RCtrl+N");
@@ -167,7 +167,10 @@ sealed class FakeWorld : IWorldSource
     // from 15 km south-west of the first point through the points (delivering within 150 m) and away again.
     private double funds = 1000;
     private LocalLogistics? logistics;
-    public ILogisticsLink? Logistics => logistics ??= new LocalLogistics(new FakeEconomy(this), () => new LogiPlayer("you", "You", faction), () => (true, null));
+    /// <summary>Game 0.35 (mod 1.9): logistics is off, like the real mod. <c>--logistics</c> keeps the 0.34 fake for planner work.</summary>
+    public static bool FakeLogistics = Environment.GetCommandLineArgs().Contains("--logistics");
+    private static readonly UnavailableLogistics unavailable = new UnavailableLogistics(UnavailableLogistics.Game035);
+    public ILogisticsLink? Logistics => !FakeLogistics ? unavailable : logistics ??= new LocalLogistics(new FakeEconomy(this), () => new LogiPlayer("you", "You", faction), () => (true, null));
     private readonly Dictionary<string, (double x, double z, double startT)> flights = new();
 
     private sealed class FakeEconomy : ILogiEconomy
@@ -196,6 +199,7 @@ sealed class FakeWorld : IWorldSource
 
     private void SimLogistics(double t, List<EntityState> into)
     {
+        if (!FakeLogistics) return;
         var book = (logistics ?? (LocalLogistics)Logistics!).Book;
         foreach (var r in book.Requests.ToArray())
         {
