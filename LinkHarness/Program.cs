@@ -21,7 +21,7 @@ var world = new FakeWorld(faction, single, missionPath);
 using var server = new WsServer(port, new OriginPolicy("*").Allowed, Console.WriteLine);
 server.Start();
 var answer = Opt("--answer") ?? "accept";
-var link = new LinkService(server, 4, "1.10.0-harness") { Draw = world.Draw };
+var link = new LinkService(server, 4, "1.10.1-harness") { Draw = world.Draw };
 world.Draw.Mine.Changed += () => Console.WriteLine($"[harness] my drawings: {string.Join(", ", world.Draw.Mine.Live.Select(d => $"{d.Kind}:{d.Id}({d.Origin} r{d.Rev}{(d.Text != "" ? " " + d.Text : "")})"))}");
 world.Draw.NavChanged += () => Console.WriteLine($"[harness] nav route: {world.Draw.Nav.Route?.Name ?? "none"} ({world.Draw.Nav.Route?.Wps.Count ?? 0} wps)");
 link.SetTaskKeys("RCtrl+Y", "RCtrl+N");
@@ -104,7 +104,7 @@ sealed class FakeWorld : IWorldSource
             using var doc = JsonDocument.Parse(missionText);
             // Report the map like the game does (MapKey.ToString()).
             if (doc.RootElement.TryGetProperty("MapKey", out var mk) && mk.TryGetProperty("Path", out var mp) && !string.IsNullOrEmpty(mp.GetString()))
-                mapKey = $"(GameWorldPrefab,{mp.GetString()})";
+                mapKey = $"(None,{mp.GetString()})"; // 0.35 style: the type is unused
             foreach (var (list, kind) in new[] { ("vehicles", "ground"), ("buildings", "building"), ("ships", "ship") })
             {
                 if (!doc.RootElement.TryGetProperty(list, out var arr)) continue;

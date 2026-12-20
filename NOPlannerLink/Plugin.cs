@@ -19,7 +19,7 @@ namespace NOPlannerLink
     {
         public const string Guid = "NOPlannerLink";
         public const string Name = "NO Planner Link";
-        public const string Version = "1.10.0";
+        public const string Version = "1.10.1";
         /// <summary>For classes without their own logger.</summary>
         internal static BepInEx.Logging.ManualLogSource? Log;
 

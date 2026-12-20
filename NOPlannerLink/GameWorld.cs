@@ -101,7 +101,15 @@ namespace NOPlannerLink
             };
             if (!s.InMission) return s;
             s.Mission = MissionManager.CurrentMission?.Name;
-            if (NetworkManagerNuclearOption.IsLoaded) s.Map = NetworkManagerNuclearOption.i.MapKey?.ToString();
+            // The map that is actually loaded (game 0.35: MapLoader.CurrentDetails.JsonKey, e.g. "(None,Inland1)" for
+            // Inverno); the network key is a fallback (it can be missing in single-player).
+            try
+            {
+                var details = NuclearOption.SceneLoading.MapLoader.i?.CurrentDetails;
+                if (details != null && !string.IsNullOrEmpty(details.JsonKey.Path)) s.Map = details.JsonKey.ToString();
+            }
+            catch (System.Exception) { /* fall back below */ }
+            if (s.Map == null && NetworkManagerNuclearOption.IsLoaded) s.Map = NetworkManagerNuclearOption.i.MapKey?.ToString();
             if (GameManager.GetLocalHQ(out var hq) && hq != null) s.LocalFaction = hq.faction != null ? hq.faction.factionName : null;
             if (GameManager.GetLocalPlayer<Player>(out var me) && me != null) s.LocalPlayer = me.GetDisplayName(PlayerNameContext.Other);
             return s;
